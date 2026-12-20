@@ -1,11 +1,11 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from rest_framework_simplejwt.tokens import RefreshToken
-from django.contrib.auth.models import User
+from rest_framework.exceptions import NotFound
+from django.utils import timezone
 from .models import Employee, WorkLocation, AttendanceRecord
 from .serializers import (
-    UserSerializer, EmployeeSerializer, WorkLocationSerializer,
+    EmployeeSerializer, WorkLocationSerializer,
     AttendanceRecordSerializer, AttendanceCreateSerializer
 )
 
@@ -31,12 +31,23 @@ class EmployeeViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+class IsAdminOrReadOnly(permissions.BasePermission):
+    """Any authenticated user can read; only staff can create, edit or delete."""
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return False
+        return request.method in permissions.SAFE_METHODS or request.user.is_staff
+
+
 class WorkLocationViewSet(viewsets.ModelViewSet):
     queryset = WorkLocation.objects.all()
     serializer_class = WorkLocationSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsAdminOrReadOnly]
 
     def get_queryset(self):
+        if self.request.user.is_staff:
+            return WorkLocation.objects.all()
         return WorkLocation.objects.filter(is_active=True)
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
@@ -47,6 +58,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         if self.action == 'create':
             return AttendanceCreateSerializer
         return AttendanceRecordSerializer
+
+    def perform_create(self, serializer):
+        # Attendance is always recorded for the requesting user's own employee profile.
+        try:
+            employee = Employee.objects.get(user=self.request.user)
+        except Employee.DoesNotExist:
+            raise NotFound("Employee profile not found")
+        serializer.save(employee=employee)
 
     def get_queryset(self):
         if self.request.user.is_staff:
@@ -59,9 +78,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def today(self, request):
-        from django.utils import timezone
-        import datetime
-
         try:
             employee = Employee.objects.get(user=request.user)
             today = timezone.now().date()
@@ -82,12 +98,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     def mark_attendance(self, request):
         try:
             employee = Employee.objects.get(user=request.user)
-            data = request.data.copy()
-            data['employee'] = employee.id
-            
-            serializer = AttendanceCreateSerializer(data=data)
+            serializer = AttendanceCreateSerializer(data=request.data)
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(employee=employee)
                 return Response(
                     AttendanceRecordSerializer(serializer.instance).data,
                     status=status.HTTP_201_CREATED

@@ -1,144 +1,112 @@
-# Geo-Tagging Based Attendance System
+# Geo-Attendance
 
-A Django-based attendance management system that uses geo-tagging to verify employee attendance. This system allows organizations to track employee attendance based on their physical location, ensuring they are within the designated work area when marking attendance.
+**Attendance that checks where you are, not just who you are.** A Django REST API that verifies every check-in against a GPS geofence around your office, so "I'm at my desk" is proven by the phone, not the honor system.
 
-## Features
+[![CI](https://github.com/myselfshravan/django-geo-attendance/actions/workflows/ci.yml/badge.svg)](https://github.com/myselfshravan/django-geo-attendance/actions/workflows/ci.yml)
+![Django](https://img.shields.io/badge/Django-4.2-092E20?logo=django)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-- 🌍 Location-based attendance verification
-- 🔐 Role-based access control (Admin/HR/Employees)
-- 📍 Multiple work location support with geofencing
-- 📱 Device information tracking
-- 📊 Comprehensive attendance reports
-- ✅ Automatic attendance status verification
-- 🚀 Serverless deployment support
+## What it does
 
-## Tech Stack
+- **Geofenced check-in/check-out.** The client sends its latitude and longitude. The server computes the Haversine distance to the work location and stamps the record `VERIFIED` (inside the radius) or `OUTSIDE_RANGE`.
+- **Multiple offices.** Each work location has its own center and radius in meters, and can be switched off without deleting history.
+- **JWT auth with roles.** Employees see only their own records. Staff see everyone and are the only ones who can add or edit locations.
+- **Tamper-resistant by design.** Attendance is always written against the caller's own employee profile, and the status field is read-only. Nobody can check in for a colleague or mark themselves verified.
+- **Device fingerprinting.** Each record stores free-form `device_info` JSON for audit trails.
+- **Serverless-ready.** Runs on Vercel with Postgres via `DATABASE_URL`, or SQLite locally with zero setup.
 
-- Django 4.1.3+
-- Django REST Framework
-- PostgreSQL (Production) / SQLite (Development)
-- JWT Authentication
-- Vercel (Serverless Deployment)
+## How it works
 
-## Installation
-
-1. Clone the repository:
-```bash
-git clone <repository-url>
-cd <project-directory>
+```mermaid
+sequenceDiagram
+    participant App as Mobile / web client
+    participant API as Django REST API
+    participant DB as Postgres / SQLite
+    App->>API: POST /api/token/ (username, password)
+    API-->>App: JWT access + refresh
+    App->>API: POST /api/attendance/mark_attendance/ {lat, lon, work_location}
+    API->>DB: load WorkLocation (center, radius)
+    API->>API: Haversine distance(check-in, office)
+    alt distance <= radius
+        API->>DB: save record status=VERIFIED
+    else outside the fence
+        API->>DB: save record status=OUTSIDE_RANGE
+    end
+    API-->>App: 201 Created + record
 ```
 
-2. Create and activate virtual environment:
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
+## Quickstart
 
-3. Install dependencies:
 ```bash
+git clone https://github.com/myselfshravan/django-geo-attendance.git
+cd django-geo-attendance
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-4. Configure environment variables:
-```bash
-# .env file
-DATABASE_URL=postgresql://user:password@host:port/dbname
-SECRET_KEY=your-secret-key
-DEBUG=False
-```
-
-5. Run migrations:
-```bash
 python manage.py migrate
-```
-
-6. Create superuser:
-```bash
 python manage.py createsuperuser
-```
-
-7. Run development server:
-```bash
 python manage.py runserver
 ```
 
-## API Endpoints
+Get a token and add an office (as the superuser):
 
-### Authentication
-- `POST /api/token/` - Get JWT tokens
-- `POST /api/token/refresh/` - Refresh JWT token
+```bash
+TOKEN=$(curl -s -X POST localhost:8000/api/token/ -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"<your password>"}' | python -c 'import sys,json;print(json.load(sys.stdin)["access"])')
 
-### Employee Management
-- `GET /api/employees/` - List employees
-- `POST /api/employees/` - Create employee
-- `GET /api/employees/me/` - Get current employee details
-
-### Work Locations
-- `GET /api/locations/` - List work locations
-- `POST /api/locations/` - Add work location (Admin only)
-- `PUT /api/locations/{id}/` - Update work location
-- `DELETE /api/locations/{id}/` - Delete work location
-
-### Attendance
-- `GET /api/attendance/` - List attendance records
-- `POST /api/attendance/mark_attendance/` - Mark attendance
-- `GET /api/attendance/today/` - Get today's attendance
-
-## API Usage Examples
-
-### Mark Attendance
-```json
-POST /api/attendance/mark_attendance/
-{
-    "attendance_type": "CHECK_IN",
-    "work_location": 1,
-    "latitude": 12.9716,
-    "longitude": 77.5946,
-    "device_info": {
-        "device_id": "iPhone12",
-        "platform": "iOS",
-        "browser": "Safari"
-    }
-}
+curl -X POST localhost:8000/api/locations/ -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"HQ","address":"MG Road","latitude":12.9756,"longitude":77.6050,"radius":100}'
 ```
 
-### Add Work Location
-```json
-POST /api/locations/
-{
-    "name": "Main Office",
-    "address": "123 Business Park, City",
-    "latitude": 12.9716,
-    "longitude": 77.5946,
-    "radius": 100,
-    "is_active": true
-}
+Create an employee (staff only), then log in as them and check in:
+
+```bash
+curl -X POST localhost:8000/api/employees/ -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"user":{"username":"asha","password":"<choose a password>"},"employee_id":"E001","department":"Eng","designation":"SDE"}'
+
+# with asha's token:
+curl -X POST localhost:8000/api/attendance/mark_attendance/ -H "Authorization: Bearer $ASHA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"attendance_type":"CHECK_IN","work_location":1,"latitude":12.9757,"longitude":77.6051}'
+# -> {"status": "VERIFIED", ...}
 ```
 
-## Location Verification
+Run the tests:
 
-The system uses the Haversine formula to calculate the distance between the employee's location and the work location. Attendance is marked as:
-- `VERIFIED` - Within work location radius
-- `OUTSIDE_RANGE` - Outside work location radius
-- `UNVERIFIED` - Location verification failed
+```bash
+python manage.py test
+```
 
-## Admin Interface
+## Configuration
 
-Access the admin interface at `/admin/` to:
-- Manage employees and work locations
-- View and filter attendance records
-- Generate attendance reports
-- Monitor attendance status
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SECRET_KEY` | dev-only fallback | **Set this in production.** |
+| `DEBUG` | `True` | Set `False` in production. Also closes CORS to the allow-list. |
+| `DATABASE_URL` | unset (SQLite) | `postgresql://user:pass@host:5432/db` switches to Postgres. |
 
-## Deployment
+Values can live in a local `.env` file (git-ignored).
 
-This application is optimized for serverless deployment on Vercel:
+## API
 
-1. Configure Vercel project
-2. Set environment variables in Vercel dashboard
-3. Connect to PostgreSQL database
-4. Deploy using Vercel CLI or GitHub integration
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| POST | `/api/token/` | anyone | Get JWT access + refresh tokens |
+| POST | `/api/token/refresh/` | anyone | Refresh an access token |
+| GET | `/api/employees/` | auth | List employees (staff: all, others: self) |
+| POST | `/api/employees/` | auth | Create user + employee profile |
+| GET | `/api/employees/me/` | auth | Current employee profile |
+| GET | `/api/locations/` | auth | Active work locations (staff see all) |
+| POST/PUT/DELETE | `/api/locations/{id}/` | staff | Manage work locations |
+| GET | `/api/attendance/` | auth | Attendance records (staff: all, others: own) |
+| POST | `/api/attendance/mark_attendance/` | auth | Check in or out with coordinates |
+| GET | `/api/attendance/today/` | auth | Today's records for the caller |
+
+The Django admin at `/admin/` gives HR filters by status, location and date.
+
+## Tech stack
+
+Django 4.2, Django REST Framework, SimpleJWT, django-cors-headers, Postgres or SQLite, Vercel serverless (`api/wsgi.py`), GitHub Actions CI.
 
 ## License
 
-MIT License - Feel free to use this project for your organization.
+[MIT](LICENSE)
