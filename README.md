@@ -61,7 +61,7 @@ Create an employee (staff only), then log in as them and check in:
 
 ```bash
 curl -X POST localhost:8000/api/employees/ -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"user":{"username":"asha","password":"s3cret-pass"},"employee_id":"E001","department":"Eng","designation":"SDE"}'
+  -d '{"user":{"username":"asha","password":"<choose a password>"},"employee_id":"E001","department":"Eng","designation":"SDE"}'
 
 # with asha's token:
 curl -X POST localhost:8000/api/attendance/mark_attendance/ -H "Authorization: Bearer $ASHA_TOKEN" \

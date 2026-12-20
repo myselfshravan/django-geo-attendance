@@ -1,3 +1,5 @@
+import secrets
+
 from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -8,6 +10,9 @@ from .models import AttendanceRecord, Employee, WorkLocation
 OFFICE = (12.9756, 77.6050)
 NEARBY = (12.9757, 77.6051)  # ~15 m away
 FAR = (12.9784, 77.6408)     # ~3.9 km away
+
+# Throwaway credential generated per test run.
+TEST_PASSWORD = secrets.token_urlsafe(16)
 
 
 class HaversineTests(TestCase):
@@ -22,7 +27,7 @@ class HaversineTests(TestCase):
 
 class AttendanceApiTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('asha', password='s3cret-pass')
+        self.user = User.objects.create_user('asha', password=TEST_PASSWORD)
         self.employee = Employee.objects.create(
             user=self.user, employee_id='E001', department='Eng', designation='SDE'
         )
@@ -31,7 +36,7 @@ class AttendanceApiTests(TestCase):
         )
         self.client = APIClient()
         token = self.client.post(
-            '/api/token/', {'username': 'asha', 'password': 's3cret-pass'}, format='json'
+            '/api/token/', {'username': 'asha', 'password': TEST_PASSWORD}, format='json'
         ).json()['access']
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
 
@@ -52,7 +57,7 @@ class AttendanceApiTests(TestCase):
         self.assertEqual(res.json()['status'], 'OUTSIDE_RANGE')
 
     def test_cannot_mark_for_another_employee(self):
-        other = User.objects.create_user('ravi', password='x-pass-123')
+        other = User.objects.create_user('ravi', password=TEST_PASSWORD)
         other_emp = Employee.objects.create(
             user=other, employee_id='E002', department='Ops', designation='Lead'
         )
