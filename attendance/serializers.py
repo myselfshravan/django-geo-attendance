@@ -49,3 +49,9 @@ class AttendanceCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = AttendanceRecord
         fields = ('employee', 'attendance_type', 'work_location', 'latitude', 'longitude', 'device_info')
+        read_only_fields = ('employee',)
+
+    def validate_work_location(self, value):
+        if not value.is_active:
+            raise serializers.ValidationError("This work location is not active.")
+        return value

@@ -46,7 +46,9 @@ class AttendanceRecord(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='UNVERIFIED')
     device_info = models.JSONField(null=True, blank=True)
     
-    def calculate_distance(self, lat1, lon1, lat2, lon2):
+    @staticmethod
+    def calculate_distance(lat1, lon1, lat2, lon2):
+        """Great-circle distance in meters between two lat/lon points (Haversine)."""
         R = 6371000  # Earth's radius in meters
         φ1 = math.radians(lat1)
         φ2 = math.radians(lat2)
@@ -58,20 +60,22 @@ class AttendanceRecord(models.Model):
              math.sin(Δλ/2) * math.sin(Δλ/2))
         c = 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
         return R * c  # Distance in meters
-    
+
+    def verify_location(self):
+        """Set status from the distance between the check-in point and the work location."""
+        distance = self.calculate_distance(
+            self.latitude,
+            self.longitude,
+            self.work_location.latitude,
+            self.work_location.longitude
+        )
+        self.status = 'VERIFIED' if distance <= self.work_location.radius else 'OUTSIDE_RANGE'
+        return distance
+
     def save(self, *args, **kwargs):
-        if not self.status:
-            # Calculate distance between check-in location and work location
-            distance = self.calculate_distance(
-                self.latitude, 
-                self.longitude,
-                self.work_location.latitude,
-                self.work_location.longitude
-            )
-            if distance <= self.work_location.radius:
-                self.status = 'VERIFIED'
-            else:
-                self.status = 'OUTSIDE_RANGE'
+        # status defaults to UNVERIFIED, so verify any record that has not been checked yet.
+        if self.status in (None, '', 'UNVERIFIED'):
+            self.verify_location()
         super().save(*args, **kwargs)
 
     class Meta:
